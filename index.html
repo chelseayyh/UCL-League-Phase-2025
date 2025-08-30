@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>UCL League Phase — Grid (Fetch JSON, Names on Hover)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+
+<style>
+  :root {
+    /* Change --cols to 9 (and adjust TEAM_ORDER) if you want 4×9 later */
+    --cols: 9;
+
+    --cell: 110px;
+    --gap: 12px;
+    --radius: 12px;
+    --hover-scale: 1.06;
+    --shadow: 0 10px 20px rgba(0,0,0,0.22);
+    --bg: #0e1117;
+
+    /* brighter tile scheme */
+    --tile-grad-top: #1f2e55;
+    --tile-grad-bot: #172746;
+    --tile-border:   #3c5aa0;
+    --tile-border-dim:#2b3e6e;
+
+    --selected:   #2d7ff9;   /* selected team outline */
+    --home-color: #ff5252;   /* selected is HOME vs opponent */
+    --away-color: #2ecc71;   /* selected is AWAY vs opponent */
+  }
+
+  html, body {
+    margin: 0; height: 100%;
+    background: var(--bg); color: #e8eef8;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Arial, 'Noto Sans';
+  }
+
+  header {
+    display: flex; gap: 12px; align-items: center; justify-content: space-between;
+    padding: 16px; border-bottom: 1px solid #1b2230;
+  }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+
+  .legend, .stage {
+    width: min(96vw, calc(var(--cell) * var(--cols) + var(--gap) * (var(--cols) - 1)));
+    margin: 12px auto 0;
+  }
+
+  .legend {
+    font-size: 12px; opacity: .9; display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  }
+  .swatch {
+    width: 14px; height: 14px; border-radius: 4px; display: inline-block; margin-right: 6px;
+    border: 1px solid rgba(255,255,255,.12);
+  }
+  .swatch.sel  { background: color-mix(in srgb, var(--selected) 40%, transparent); border-color: var(--selected); }
+  .swatch.home { background: color-mix(in srgb, var(--home-color) 40%, transparent); border-color: var(--home-color); }
+  .swatch.away { background: color-mix(in srgb, var(--away-color) 40%, transparent); border-color: var(--away-color); }
+
+  /* Stage + layers: SVG underlay sits BELOW the grid */
+  .stage { position: relative; margin-top: 18px; margin-bottom: 16px; }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 0;          /* UNDER the tiles */
+    pointer-events: none;
+  }
+  .grid {
+    position: relative;
+    z-index: 2;          /* ABOVE the lines */
+    display: grid;
+    grid-template-columns: repeat(var(--cols), var(--cell));
+    grid-auto-rows: var(--cell);
+    gap: var(--gap);
+    margin: 0 auto;
+  }
+
+  /* Brighter tiles */
+  .tile {
+    background: linear-gradient(180deg, var(--tile-grad-top), var(--tile-grad-bot));
+    border: 1px solid var(--tile-border);
+    border-radius: var(--radius);
+    box-shadow: inset 0 0 0 1px var(--tile-border-dim);
+    display: grid; place-items: center;
+    transition: transform .15s ease, box-shadow .2s ease, border-color .2s ease, opacity .2s ease, filter .2s ease;
+    user-select: none; overflow: hidden;
+  }
+  .tile:hover {
+    transform: scale(var(--hover-scale));
+    filter: saturate(1.12);
+    box-shadow: var(--shadow);
+  }
+  .tile img { max-width: 72%; max-height: 72%; object-fit: contain; filter: drop-shadow(0 1px 0 rgba(0,0,0,.3)); }
+  .tile .fallback { font-size: 12px; opacity: .85; text-align: center; padding: 6px; }
+
+  /* States */
+  .tile.hidden   { opacity: 0; pointer-events: none; }
+  .tile.selected { border-color: var(--selected); box-shadow: 0 0 0 2px color-mix(in srgb, var(--selected) 55%, transparent), inset 0 0 0 1px var(--tile-border-dim); }
+  .tile.home-fixture { border-color: var(--home-color); box-shadow: 0 0 0 2px color-mix(in srgb, var(--home-color) 65%, transparent), inset 0 0 0 1px var(--tile-border-dim); }
+  .tile.away-fixture { border-color: var(--away-color); box-shadow: 0 0 0 2px color-mix(in srgb, var(--away-color) 65%, transparent), inset 0 0 0 1px var(--tile-border-dim); }
+
+  @media (max-width: 780px) {
+    :root { --cell: 86px; --gap: 10px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>UCL League Phase — Grid</h1>
+</header>
+
+<div class="legend">
+  <span><span class="swatch sel"></span>Selected team</span>
+  <span><span class="swatch home"></span>Selected is <b>HOME</b> vs this opponent</span>
+  <span><span class="swatch away"></span>Selected is <b>AWAY</b> vs this opponent</span>
+  <span style="opacity:.7">Click any empty background area to return.</span>
+</div>
+
+<div id="stage" class="stage">
+  <!-- Lines under tiles -->
+  <svg id="overlay" class="overlay"></svg>
+  <!-- Tiles above lines -->
+  <div id="grid" class="grid"></div>
+</div>
+
+<script>
+/** ================= CONFIG YOU EDIT =================
+ * TEAM_ORDER places teams left→right, top→bottom.
+ * Keep 36 IDs, arranged for your layout. For 6×6 keep --cols:6; for 4×9 use --cols:9 and change this list shape.
+ */
+const TEAM_ORDER = [
+  "T29","T31","T21","T08","T20","T17",
+  "T12","T11","T06","T02","T07","T05",
+  "T09","T03","T36","T18","T15","T13",
+  "T34","T27","T01","T24","T33","T26",
+  "T32","T10","T22","T14","T23","T16",
+  "T35","T30","T04","T25","T28","T19"
+];
+
+/* Logos: update to your real paths, e.g., icons/T01.png … */
+const LOGO_SRC = Object.fromEntries(
+  Array.from({length:36}, (_,i)=> {
+    const id = `T${String(i+1).padStart(2,'0')}`;
+    return [id, `icons/${id}.png`];
+  })
+);
+/** =================================================== */
+
+let MATCHES = [];              // from ucl_2025_26_draw_full.json
+let TEAM_NAMES = {};           // from ucl_2025_26_team_mapping.csv
+const gridEl = document.getElementById('grid');
+const overlay = document.getElementById('overlay');
+const stage   = document.getElementById('stage');
+
+/* ---- Fetch helpers ---- */
+async function fetchJSON(path) {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error('Failed to fetch ' + path);
+  return res.json();
+}
+async function fetchText(path) {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error('Failed to fetch ' + path);
+  return res.text();
+}
+function parseCSVToNames(csv) {
+  // very simple CSV parser (no quoted commas expected in our data)
+  const rows = csv.trim().split(/\r?\n/);
+  const header = rows.shift().split(',').map(s=>s.trim());
+  const iId   = header.indexOf('team_id');
+  const iName = header.indexOf('team_name');
+  const names = {};
+  rows.forEach(line => {
+    if (!line.trim()) return;
+    const cols = line.split(',');
+    const id = (cols[iId]   || '').trim();
+    const nm = (cols[iName] || '').trim();
+    if (id) names[id] = nm || id;
+  });
+  return names;
+}
+
+/* ---- Build grid ---- */
+function buildGrid() {
+  gridEl.innerHTML = '';
+  TEAM_ORDER.forEach(teamId => {
+    const tile = document.createElement('div');
+    tile.className = 'tile';
+    tile.dataset.teamId = teamId;
+    tile.title = TEAM_NAMES[teamId] || teamId;  // show name on hover
+
+    const img = document.createElement('img');
+    img.alt = TEAM_NAMES[teamId] || teamId;
+    img.src = LOGO_SRC[teamId] || '';
+    img.onerror = () => {
+      img.style.display = 'none';
+      const fb = document.createElement('div');
+      fb.className = 'fallback';
+      fb.textContent = TEAM_NAMES[teamId] || teamId;
+      tile.appendChild(fb);
+    };
+
+    tile.appendChild(img);
+    gridEl.appendChild(tile);
+
+    // prevent background reset when clicking a tile
+    tile.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      handleSelect(teamId);
+    });
+  });
+}
+
+/* ---- Lines under tiles ---- */
+function syncOverlaySize() {
+  const r = stage.getBoundingClientRect();
+  overlay.setAttribute('width',  r.width);
+  overlay.setAttribute('height', r.height);
+}
+function clearLines() { while (overlay.firstChild) overlay.removeChild(overlay.firstChild); }
+function tileCenter(teamId) {
+  const tile = [...gridEl.children].find(el => el.dataset.teamId === teamId);
+  if (!tile) return null;
+  const rect = tile.getBoundingClientRect();
+  const s    = stage.getBoundingClientRect();
+  return { x: rect.left - s.left + rect.width/2, y: rect.top - s.top + rect.height/2 };
+}
+function drawLine(fromId, toId, role) {
+  const a = tileCenter(fromId);
+  const b = tileCenter(toId);
+  if (!a || !b) return;
+
+  const color = role === 'home'
+    ? getComputedStyle(document.documentElement).getPropertyValue('--home-color').trim()
+    : getComputedStyle(document.documentElement).getPropertyValue('--away-color').trim();
+
+  const line = document.createElementNS('http://www.w3.org/2000/svg','line');
+  line.setAttribute('x1', a.x); line.setAttribute('y1', a.y);
+  line.setAttribute('x2', b.x); line.setAttribute('y2', b.y);
+  line.setAttribute('stroke', color);
+  line.setAttribute('stroke-width', '3');
+  line.setAttribute('stroke-linecap', 'round');
+  overlay.appendChild(line);
+}
+
+/* ---- Interaction ---- */
+function resetView() {
+  [...gridEl.children].forEach(t => t.className = 'tile');
+  syncOverlaySize();
+  clearLines();
+}
+function getFixtures(teamId) {
+  if (!MATCHES.length) return [];
+  const fixtures = [];
+  for (const m of MATCHES) {
+    if (m.home_team_id === teamId) fixtures.push({ opponent: m.away_team_id, role: 'home' });
+    else if (m.away_team_id === teamId) fixtures.push({ opponent: m.home_team_id, role: 'away' });
+  }
+  return fixtures;
+}
+function handleSelect(teamId) {
+  const tiles = [...gridEl.children];
+  tiles.forEach(t => t.classList.remove('selected','home-fixture','away-fixture','hidden'));
+  syncOverlaySize();
+  clearLines();
+
+  const fixtures = getFixtures(teamId);
+  if (!fixtures.length) { alert('No matches found. Is the JSON present?'); return; }
+
+  const oppHome = new Set(fixtures.filter(f=>f.role==='home').map(f=>f.opponent));
+  const oppAway = new Set(fixtures.filter(f=>f.role==='away').map(f=>f.opponent));
+
+  tiles.forEach(t => {
+    const id = t.dataset.teamId;
+    if (id === teamId) t.classList.add('selected');
+    else if (oppHome.has(id)) t.classList.add('home-fixture');
+    else if (oppAway.has(id)) t.classList.add('away-fixture');
+    else t.classList.add('hidden');
+  });
+
+  fixtures.forEach(f => drawLine(teamId, f.opponent, f.role));
+}
+
+/* background click = reset */
+stage.addEventListener('click', () => resetView());
+
+/* ---- Init ---- */
+(async function init() {
+  try {
+    const [matches, csv] = await Promise.all([
+      fetchJSON('ucl_2025_26_draw_full.json'),
+      fetchText('ucl_2025_26_team_mapping.csv')
+    ]);
+    MATCHES = Array.isArray(matches) ? matches : [];
+    TEAM_NAMES = parseCSVToNames(csv);
+  } catch (e) {
+    console.error(e);
+    alert('Failed to load data. Make sure the JSON and CSV are in the same folder and you are serving over http(s).');
+    MATCHES = [];
+    TEAM_NAMES = {};
+  }
+  buildGrid();
+  resetView();
+})();
+</script>
+</body>
+</html>
